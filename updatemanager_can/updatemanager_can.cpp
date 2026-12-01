@@ -80,6 +80,8 @@ void canUpdateTask(void * p1, void * p2, void * p3) {
         }
     }
 
+    updateCanBus.sendACK(ACK_OK);
+
     while (1) {
         updateCanBus.readNextMessage(&canFrame, K_FOREVER);
 
@@ -200,8 +202,15 @@ static int sendCommandFrame(UpdCAN & sendBus, uint32_t targetID, uint8_t command
 static int waitForAck(UpdCAN & sendBus, int timeoutMs) {
     struct can_frame ackFrame;
 
-    if (sendBus.readNextMessage(&ackFrame, K_MSEC(timeoutMs)) != 0) {
-        return -1;
+    if (timeoutMs < 0) {
+        if (sendBus.readNextMessage(&ackFrame, K_FOREVER) != 0) {
+            return -1;
+        }
+    }
+    else {
+        if (sendBus.readNextMessage(&ackFrame, K_MSEC(timeoutMs)) != 0) {
+            return -1;
+        }
     }
 
     return (ackFrame.data[0] == ACK_OK) ? 0 : -1;
@@ -282,6 +291,8 @@ static int sendPayload(board_id_t boardId) {
     }
 
     LOG_INF("Payload sent over CAN to 0x%02x (%u bytes)", (unsigned)targetID, (unsigned)meta.length);
+
+    waitForAck(sendBus, -1);
     flash_area_close(payloadArea);
     return 0;
 }
