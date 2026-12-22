@@ -135,7 +135,7 @@ CanErrorCode ZephyrCAN::canStatus() const{
 
 int ZephyrCAN::sendMessage(uint32_t messageID, const void * data, uint8_t length, int timeout)
 {
-    static_cast<uint8_t*>(data)
+    const uint8_t * byteData = static_cast<const uint8_t*>(data);
     struct can_frame frame;
 
     if (length > sizeof(frame.data))
@@ -146,7 +146,7 @@ int ZephyrCAN::sendMessage(uint32_t messageID, const void * data, uint8_t length
     frame.id = messageID;
     frame.flags = _sendMessageFlag;
     frame.dlc = can_bytes_to_dlc(length);
-    memcpy(frame.data, data, length);
+    memcpy(frame.data, byteData, length);
 
     return can_send(_canDevice, &frame, K_MSEC(timeout), nullptr, nullptr);
 }
