@@ -29,7 +29,7 @@ class ZephyrCAN {
         ~ZephyrCAN();
 
         virtual void readHandler(struct can_frame * msg) = 0;
-        int sendMessage(uint32_t messageID, const uint8_t * data, uint8_t length, int timeout = 10);
+        int sendMessage(uint32_t messageID, const void * data, uint8_t length, int timeout = 10);
         
         CanErrorCode canStatus() const;
         CanErrorCode begin();

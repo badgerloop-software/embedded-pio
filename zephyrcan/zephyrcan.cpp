@@ -133,8 +133,9 @@ CanErrorCode ZephyrCAN::canStatus() const{
     return _canStatus;
 }
 
-int ZephyrCAN::sendMessage(uint32_t messageID, const uint8_t * data, uint8_t length, int timeout)
+int ZephyrCAN::sendMessage(uint32_t messageID, const void * data, uint8_t length, int timeout)
 {
+    static_cast<uint8_t*>(data)
     struct can_frame frame;
 
     if (length > sizeof(frame.data))
