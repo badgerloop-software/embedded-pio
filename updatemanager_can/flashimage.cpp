@@ -7,7 +7,7 @@ LOG_MODULE_REGISTER(FLASHIMAGE_LOG, LOG_LEVEL_INF);
 
 static struct flash_img_context ctx;
 
-void initSwappingCan()
+int initSwappingCan()
 {
     int err;
 
@@ -17,14 +17,16 @@ void initSwappingCan()
                             area_id);
     if (err) {
         LOG_ERR("flash_img_init_id failed: %d", err);
-        return;
+        return err;
     }
  
     err = boot_erase_img_bank(area_id);
     if (err) {
         LOG_ERR("Failed to erase image bank: %d", err);
-        return;
+        return err;
     }
+
+    return 0;
 }
 
 
@@ -40,16 +42,15 @@ int writeToBackupCan(uint8_t * new_data,size_t	len, bool flush){
 
 }
 
-// TODO: this should have a return value to indicate success or failure
-void setWriteToBackupDoneCan(){
+int setWriteToBackupDoneCan(){
 
    int err = boot_request_upgrade(BOOT_UPGRADE_TEST);
 
-    if (err == -1) {
+    if (err) {
         LOG_ERR("Failed to request upgrade: %d", err);
     }
 
-// rturrn err;
+    return err;
 // TODO: make sure all memmory is freed
 
 }

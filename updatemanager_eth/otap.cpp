@@ -100,16 +100,15 @@ int writeToBackup(uint8_t * newData, size_t len, bool flush){
 
 }
 
-// TODO: this should have a return value to indicate success or failure
-void setWriteToBackupDone(){
+int setWriteToBackupDone(){
 
-   int err = boot_request_upgrade(BOOT_UPGRADE_TEST);
+    int err = boot_request_upgrade(BOOT_UPGRADE_TEST);
 
-    if (err == -1) {
+    if (err) {
         LOG_ERR("Failed to request upgrade: %d", err);
     }
 
-// rturrn err;
+    return err;
 // TODO: make sure all memmory is freed
 
 }

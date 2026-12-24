@@ -8,8 +8,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
-void initSwappingCan();
+int initSwappingCan();
 int writeToBackupCan(uint8_t * new_data,size_t	len, bool flush);
-void setWriteToBackupDoneCan();
+int setWriteToBackupDoneCan();
 
 #endif

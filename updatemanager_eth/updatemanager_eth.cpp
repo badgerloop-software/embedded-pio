@@ -41,6 +41,7 @@ void ethernetUpdateTask(void * p1, void * p2, void * p3) {
     size_t bytesRead;
     uint32_t imageLen = 0;
     size_t remaining = 0;
+    bool receiving = false;
     board_id_t targetBoard = CAN_BREAKOUT_BOARD;
 
     ZephyrEthernet ze(PC_IP);
@@ -86,6 +87,8 @@ void ethernetUpdateTask(void * p1, void * p2, void * p3) {
                     ze.sendPacket(&ACK_ERR, 1);
                     break;
                 }
+                receiving = false;
+                ethUpdateFinished();
                 targetBoard = (board_id_t)data[0];
                 LOG_INF("Update start, board %u", (unsigned)targetBoard);
                 ze.sendPacket(&ACK_OK, 1);
@@ -103,25 +106,38 @@ void ethernetUpdateTask(void * p1, void * p2, void * p3) {
                     ze.sendPacket(&ACK_ERR, 1);
                     break;
                 }
-                if (dataLen >= 4) {
-                    imageLen = sys_get_le32(data);
-                    remaining = imageLen;
-                    LOG_INF("Update request, image %u bytes", (unsigned)imageLen);
-                    ethUpdateStarted();
-                    if (initSwapping(targetBoard) != 0) {
-                        ethUpdateFinished();
-                        ze.sendPacket(&ACK_ERR, 1);
-                    } else {
-                        ze.sendPacket(&ACK_OK, 1);
-                    }
+                receiving = false;
+                imageLen = (dataLen >= sizeof(uint32_t)) ? sys_get_le32(data) : 0;
+                if (imageLen == 0) {
+                    LOG_ERR("Invalid image size");
+                    ze.sendPacket(&ACK_ERR, 1);
+                    break;
+                }
+                remaining = imageLen;
+                LOG_INF("Update request, image %u bytes", (unsigned)imageLen);
+                ethUpdateStarted();
+                if (initSwapping(targetBoard) != 0) {
+                    ethUpdateFinished();
+                    ze.sendPacket(&ACK_ERR, 1);
+                } else {
+                    receiving = true;
+                    ze.sendPacket(&ACK_OK, 1);
                 }
                 break;
             }
             case SENDING_FILE: {
+                if (!receiving || remaining == 0) {
+                    LOG_ERR("Unexpected file data");
+                    ze.sendPacket(&ACK_ERR, 1);
+                    break;
+                }
+
                 size_t toWrite = MIN(dataLen, remaining);
 
                 if (writeToBackup(data, toWrite, false) < 0) {
                     LOG_ERR("writeToBackup failed at %u bytes", (unsigned)(imageLen - remaining));
+                    receiving = false; // needs a new FILE_SIZE to start over
+                    ethUpdateFinished();
                     ze.sendPacket(&ACK_ERR, 1);
                 } else {
                     remaining -= toWrite;
@@ -130,6 +146,13 @@ void ethernetUpdateTask(void * p1, void * p2, void * p3) {
                 break;
             }
             case FILE_SENT: {
+                if (!receiving || remaining != 0) {
+                    LOG_ERR("Image incomplete, %u bytes missing", (unsigned)remaining);
+                    ze.sendPacket(&ACK_ERR, 1);
+                    break;
+                }
+
+                receiving = false;
                 int flushResult = writeToBackup(NULL, 0, true);
                 ethUpdateFinished();
 
@@ -138,10 +161,13 @@ void ethernetUpdateTask(void * p1, void * p2, void * p3) {
                     ze.sendPacket(&ACK_ERR, 1);
                 } else if (targetBoard == CAN_BREAKOUT_BOARD) {
                     LOG_INF("Image received (%u bytes), swapping", (unsigned)imageLen);
-                    setWriteToBackupDone();
-                    ze.sendPacket(&ACK_OK, 1);
-                    k_msleep(1000);
-                    sys_reboot(SYS_REBOOT_COLD);
+                    if (setWriteToBackupDone() != 0) {
+                        ze.sendPacket(&ACK_ERR, 1);
+                    } else {
+                        ze.sendPacket(&ACK_OK, 1);
+                        k_msleep(1000);
+                        sys_reboot(SYS_REBOOT_COLD);
+                    }
                 } else if (setWriteToPayloadDone() != 0) {
                     ze.sendPacket(&ACK_ERR, 1);
                 } else {

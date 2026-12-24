@@ -63,6 +63,7 @@ void canUpdateTask(void * p1, void * p2, void * p3) {
     struct can_frame canFrame;
     uint8_t dataBuffer[DATA_ALIGNMENT_BYTES + BUFFER_SIZE];
     int dataBufferSize = 0;
+    bool receiving = false;
     
     UpdCAN updateCanBus(canDev, updateIDList, sizeof(updateIDList)/sizeof(updateIDList[0]), CAN_DEVICE_FREQUENCY);
 
@@ -92,19 +93,36 @@ void canUpdateTask(void * p1, void * p2, void * p3) {
 
         switch (command) {
             case REQUEST_START_UPDATE: {
+                receiving = false;
                 updateCanBus.sendACK(ACK_OK);
                 break;
             }
             case FILE_SIZE: {
-                imageLen = sys_get_le32(data);
+                receiving = false;
+                imageLen = (dataLen >= sizeof(uint32_t)) ? sys_get_le32(data) : 0;
+                if (imageLen == 0) {
+                    LOG_ERR("Invalid image size");
+                    updateCanBus.sendACK(ACK_ERR);
+                    break;
+                }
                 remaining = imageLen;
                 dataBufferSize = 0;
                 LOG_INF("Update request, image %u bytes", (unsigned)imageLen);
-                initSwappingCan();
+                if (initSwappingCan() != 0) {
+                    updateCanBus.sendACK(ACK_ERR);
+                    break;
+                }
+                receiving = true;
                 updateCanBus.sendACK(ACK_OK);
                 break;
             }
             case SENDING_FILE: {
+                if (!receiving || remaining == 0) {
+                    LOG_ERR("Unexpected file data");
+                    updateCanBus.sendACK(ACK_ERR);
+                    break;
+                }
+
                 size_t toWrite = MIN(dataLen, remaining);
                 memcpy(dataBuffer + dataBufferSize, data, toWrite);
                 dataBufferSize += toWrite;
@@ -114,11 +132,12 @@ void canUpdateTask(void * p1, void * p2, void * p3) {
                 {
                     if (writeToBackupCan(dataBuffer, dataBufferSize, false) < 0) {
                         LOG_ERR("writeToBackupCan failed at %u bytes", (unsigned)(imageLen - remaining));
+                        receiving = false; // needs a new FILE_SIZE to start over
                         updateCanBus.sendACK(ACK_ERR);
                     } else {
                         updateCanBus.sendACK(ACK_OK);
-                        dataBufferSize = 0;
                     }
+                    dataBufferSize = 0;
                 }
                 else {
                     updateCanBus.sendACK(ACK_OK);
@@ -127,14 +146,18 @@ void canUpdateTask(void * p1, void * p2, void * p3) {
                 break;
             }
             case FILE_SENT: {
-                if (remaining != 0) {
+                if (!receiving || remaining != 0) {
                     LOG_ERR("Image incomplete, %u bytes missing", (unsigned)remaining);
                     updateCanBus.sendACK(ACK_ERR);
                     break;
                 }
                 LOG_INF("Image received (%u bytes), swapping", (unsigned)imageLen);
-                writeToBackupCan(NULL, 0, true);
-                setWriteToBackupDoneCan();
+                receiving = false;
+                if (writeToBackupCan(NULL, 0, true) < 0 || setWriteToBackupDoneCan() != 0) {
+                    LOG_ERR("Failed to finish the update");
+                    updateCanBus.sendACK(ACK_ERR);
+                    break;
+                }
                 updateCanBus.sendACK(ACK_OK);
                 k_msleep(1000);
                 sys_reboot(SYS_REBOOT_COLD);
@@ -151,6 +174,7 @@ void canUpdateTask(void * p1, void * p2, void * p3) {
 static const uint32_t ACK_ID_LIST[] = {ACK_ID};
 static const int ACK_TIMEOUT_MS = 1000;
 static const int ERASE_ACK_TIMEOUT_MS = 15000;
+static const int REBOOT_ACK_TIMEOUT_MS = 2 * 60 * 1000;
 static const int CRC_CHUNK_SIZE = 256;
 
 static int verifyPayload(const struct flash_area * payloadArea, struct payload_meta * meta) {
@@ -202,15 +226,8 @@ static int sendCommandFrame(UpdCAN & sendBus, uint32_t targetID, uint8_t command
 static int waitForAck(UpdCAN & sendBus, int timeoutMs) {
     struct can_frame ackFrame;
 
-    if (timeoutMs < 0) {
-        if (sendBus.readNextMessage(&ackFrame, K_FOREVER) != 0) {
-            return -1;
-        }
-    }
-    else {
-        if (sendBus.readNextMessage(&ackFrame, K_MSEC(timeoutMs)) != 0) {
-            return -1;
-        }
+    if (sendBus.readNextMessage(&ackFrame, K_MSEC(timeoutMs)) != 0) {
+        return -1;
     }
 
     return (ackFrame.data[0] == ACK_OK) ? 0 : -1;
@@ -292,8 +309,14 @@ static int sendPayload(board_id_t boardId) {
 
     LOG_INF("Payload sent over CAN to 0x%02x (%u bytes)", (unsigned)targetID, (unsigned)meta.length);
 
-    waitForAck(sendBus, -1);
     flash_area_close(payloadArea);
+
+    // The target board sends an ACK once it has rebooted into the new image
+    if (waitForAck(sendBus, REBOOT_ACK_TIMEOUT_MS) != 0) {
+        LOG_ERR("Target board did not come back after the update");
+        return -1;
+    }
+
     return 0;
 }
 
@@ -302,7 +325,7 @@ void canUpdateSendTask(void * p1, void * p2, void * p3) {
     while (1) {
         board_id_t boardId = waitCanTrigger();
         if (sendPayload(boardId) == 0) {
-            LOG_INF("CAN update done, target board rebooting");
+            LOG_INF("CAN update done, target board is back");
         }
 
         canSendComplete();
