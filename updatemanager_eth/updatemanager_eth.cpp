@@ -18,12 +18,17 @@ static const char PC_IP[] = "192.168.1.2";
 static const uint8_t ACK_OK  = 0x00;
 static const uint8_t ACK_ERR = 0x01;
 
+static const uint8_t STATUS_SENDING_CAN       = 0x02;
+static const uint8_t STATUS_WAITING_TO_REBOOT = 0x03;
+static const uint8_t STATUS_DONE              = 0x04;
+
 typedef enum {
     REQUEST_START_UPDATE = 0,
     REQUEST_BLOCK_SIZE = 1,
     FILE_SIZE = 2,
     SENDING_FILE = 3,
     FILE_SENT = 4,
+    WAITING_TO_REBOOT = 5,
 } command_t;
 
 atomic_t ethUpdateFlag = ATOMIC_INIT(0);
@@ -61,6 +66,7 @@ void ethernetUpdateTask(void * p1, void * p2, void * p3) {
             LOG_ERR("Image confirm failed: %d", rc);
         } else {
             LOG_INF("Image confirmed - update is now permanent");
+            setUpdateStatus(UPDATE_DONE);
         }
     }
 
@@ -89,6 +95,7 @@ void ethernetUpdateTask(void * p1, void * p2, void * p3) {
                 }
                 receiving = false;
                 ethUpdateFinished();
+                setUpdateStatus(UPDATE_IDLE);
                 targetBoard = (board_id_t)data[0];
                 LOG_INF("Update start, board %u", (unsigned)targetBoard);
                 ze.sendPacket(&ACK_OK, 1);
@@ -136,7 +143,7 @@ void ethernetUpdateTask(void * p1, void * p2, void * p3) {
 
                 if (writeToBackup(data, toWrite, false) < 0) {
                     LOG_ERR("writeToBackup failed at %u bytes", (unsigned)(imageLen - remaining));
-                    receiving = false; // needs a new FILE_SIZE to start over
+                    receiving = false;
                     ethUpdateFinished();
                     ze.sendPacket(&ACK_ERR, 1);
                 } else {
@@ -165,6 +172,7 @@ void ethernetUpdateTask(void * p1, void * p2, void * p3) {
                         ze.sendPacket(&ACK_ERR, 1);
                     } else {
                         ze.sendPacket(&ACK_OK, 1);
+                        ze.sendPacket(&STATUS_WAITING_TO_REBOOT, 1);
                         k_msleep(1000);
                         sys_reboot(SYS_REBOOT_COLD);
                     }
@@ -177,6 +185,23 @@ void ethernetUpdateTask(void * p1, void * p2, void * p3) {
                 }
 
                 targetBoard = CAN_BREAKOUT_BOARD;
+                break;
+            }
+            case WAITING_TO_REBOOT: {
+                switch (getUpdateStatus()) {
+                    case UPDATE_SENDING_CAN:
+                        ze.sendPacket(&STATUS_SENDING_CAN, 1);
+                        break;
+                    case UPDATE_WAITING_TO_REBOOT:
+                        ze.sendPacket(&STATUS_WAITING_TO_REBOOT, 1);
+                        break;
+                    case UPDATE_DONE:
+                        ze.sendPacket(&STATUS_DONE, 1);
+                        break;
+                    default:
+                        ze.sendPacket(&ACK_ERR, 1);
+                        break;
+                }
                 break;
             }
             default:

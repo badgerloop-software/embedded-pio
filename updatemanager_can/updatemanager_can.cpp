@@ -72,16 +72,19 @@ void canUpdateTask(void * p1, void * p2, void * p3) {
         return;
     }
 
+    uint8_t bootAck = ACK_ERR;
+
     if (!boot_is_img_confirmed()) {
         int rc = boot_write_img_confirmed();
         if (rc) {
             LOG_ERR("Image confirm failed: %d", rc);
         } else {
             LOG_INF("Image confirmed - update is now permanent");
+            bootAck = ACK_OK;
         }
     }
 
-    updateCanBus.sendACK(ACK_OK);
+    updateCanBus.sendACK(bootAck);
 
     while (1) {
         updateCanBus.readNextMessage(&canFrame, K_FOREVER);
@@ -311,9 +314,9 @@ static int sendPayload(board_id_t boardId) {
 
     flash_area_close(payloadArea);
 
-    // The target board sends an ACK once it has rebooted into the new image
+    setUpdateStatus(UPDATE_WAITING_TO_REBOOT);
     if (waitForAck(sendBus, REBOOT_ACK_TIMEOUT_MS) != 0) {
-        LOG_ERR("Target board did not come back after the update");
+        LOG_ERR("Target board did not come back on the new image");
         return -1;
     }
 
@@ -324,11 +327,12 @@ void canUpdateSendTask(void * p1, void * p2, void * p3) {
     LOG_INF("Board configured for update over can forwarding");
     while (1) {
         board_id_t boardId = waitCanTrigger();
-        if (sendPayload(boardId) == 0) {
+        bool success = (sendPayload(boardId) == 0);
+        if (success) {
             LOG_INF("CAN update done, target board is back");
         }
 
-        canSendComplete();
+        canSendComplete(success);
     }
 }
 #endif

@@ -5,13 +5,13 @@
 #define EVT_ETH_ACTIVE     BIT(0)
 #define EVT_PAYLOAD_READY  BIT(1)
 #define EVT_CAN_TRIGGER    BIT(2)
-#define EVT_CAN_ACTIVE     BIT(3)
-#define EVT_CAN_DONE       BIT(4)
+#define EVT_CAN_DONE       BIT(3)
 
 K_EVENT_DEFINE(updateEvents);
 
 static atomic_t payloadBoard = ATOMIC_INIT(CAN_BREAKOUT_BOARD);
 static atomic_t canTargetBoard = ATOMIC_INIT(CAN_BREAKOUT_BOARD);
+static atomic_t updateStatus = ATOMIC_INIT(UPDATE_IDLE);
 
 void ethUpdateStarted() {
     k_event_post(&updateEvents, EVT_ETH_ACTIVE);
@@ -23,11 +23,21 @@ void ethUpdateFinished() {
 
 void signalPayloadReady(board_id_t boardId) {
     atomic_set(&payloadBoard, boardId);
+    setUpdateStatus(UPDATE_SENDING_CAN);
     k_event_post(&updateEvents, EVT_PAYLOAD_READY);
 }
 
 bool canTransferActive() {
-    return (k_event_wait(&updateEvents, EVT_CAN_ACTIVE, false, K_NO_WAIT) != 0);
+    update_status_t status = getUpdateStatus();
+    return status == UPDATE_SENDING_CAN || status == UPDATE_WAITING_TO_REBOOT;
+}
+
+void setUpdateStatus(update_status_t status) {
+    atomic_set(&updateStatus, status);
+}
+
+update_status_t getUpdateStatus() {
+    return (update_status_t)atomic_get(&updateStatus);
 }
 
 board_id_t waitForPayload() {
@@ -38,7 +48,7 @@ board_id_t waitForPayload() {
 
 void beginCanSend(board_id_t boardId) {
     atomic_set(&canTargetBoard, boardId);
-    k_event_post(&updateEvents, EVT_CAN_ACTIVE | EVT_CAN_TRIGGER);
+    k_event_post(&updateEvents, EVT_CAN_TRIGGER);
 }
 
 void waitCanSendDone() {
@@ -52,7 +62,7 @@ board_id_t waitCanTrigger() {
     return (board_id_t)atomic_get(&canTargetBoard);
 }
 
-void canSendComplete() {
-    k_event_clear(&updateEvents, EVT_CAN_ACTIVE);
+void canSendComplete(bool success) {
+    setUpdateStatus(success ? UPDATE_DONE : UPDATE_FAILED);
     k_event_post(&updateEvents, EVT_CAN_DONE);
 }

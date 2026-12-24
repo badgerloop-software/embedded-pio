@@ -3,6 +3,7 @@ add_library(EEPROM STATIC
 )
 
 target_link_libraries(EEPROM PRIVATE zephyr_interface)
+add_dependencies(EEPROM zephyr_generated_headers)
 
 target_include_directories(EEPROM
     PUBLIC

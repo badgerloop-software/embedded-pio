@@ -11,6 +11,14 @@ typedef enum {
     PDC = 1,
 } board_id_t;
 
+typedef enum {
+    UPDATE_IDLE = 0,
+    UPDATE_SENDING_CAN = 1,
+    UPDATE_WAITING_TO_REBOOT = 2,
+    UPDATE_DONE = 3,
+    UPDATE_FAILED = 4,
+} update_status_t;
+
 static const uint32_t BOARD_CAN_ID_LIST[] = {0xFF, 0xAA};
 static const size_t BOARD_COUNT = sizeof(BOARD_CAN_ID_LIST) / sizeof(BOARD_CAN_ID_LIST[0]);
 
@@ -34,12 +42,15 @@ void ethUpdateFinished();
 void signalPayloadReady(board_id_t boardId);
 bool canTransferActive();
 
+void setUpdateStatus(update_status_t status);
+update_status_t getUpdateStatus();
+
 board_id_t waitForPayload();
 void beginCanSend(board_id_t boardId);
 void waitCanSendDone();
 
 board_id_t waitCanTrigger();
-void canSendComplete();
+void canSendComplete(bool success);
 
 #ifdef __cplusplus
 }
